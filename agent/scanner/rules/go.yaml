@@ -114,7 +114,7 @@ rules:
     title: "Error Return Value Ignored"
     description: "Go error return value is discarded. This can mask failures and security issues."
     severity: low
-    pattern: '^\s*[a-zA-Z_]\w*\s*,\s*_\s*(?::)?=\s*'
+    pattern: '^\s*[a-zA-Z_]\w*\s*,\s*_\s*(?::)?=(?!\s*<-)(?!.*\.\([^()]*\)\s*(?://.*)?$)(?!.*\[[^\]]*\]\s*(?://.*)?$)'
     languages: [go]
     cwe_id: "CWE-754"
     fix_hint: "Always check error return values."
