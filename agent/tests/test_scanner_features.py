@@ -350,6 +350,26 @@ def test_unquoted_values_in_env_files(tmp_path, line, found):
     assert all(value not in finding.code_snippet for finding in findings for value in (AWS_KEY, GENERATED))
 
 
+@pytest.mark.parametrize("offset", [0, 690, 985, 1500, 5000])
+def test_known_keys_are_found_on_long_lines(tmp_path, offset):
+    # The offsets put the key inside a piece, across a border and far down the line.
+    line = json.dumps({"a": "x" * offset, "id": AWS_KEY, "password": "hunter2hunter2", "b": "y " * 1000})
+    findings = scan(write(tmp_path, {"state.json": line})).findings
+    assert "zerra/secrets/aws-access-key-id" in {finding.rule_id for finding in findings}
+    text = "".join(finding.model_dump_json() for finding in findings)
+    assert AWS_KEY not in text and "hunter2hunter2" not in text
+
+
+def test_long_lines_without_a_key_are_quiet(tmp_path):
+    # The first value only looks like a key if a piece ends right after it.
+    start = "x" * 979 + " " + AWS_KEY
+    write(tmp_path, {
+        "cut.js": start + "Z" * 2000,
+        "sample.json": json.dumps({"password": "your-password", "random": GENERATED, "b": "y " * 1000}),
+    })
+    assert scan(tmp_path).findings == []
+
+
 @pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
 def test_files_saved_by_windows_tools_are_read(tmp_path, encoding):
     (tmp_path / "requirements.txt").write_text("django==4.2.0\r\nflask==3.0.0\r\n", encoding=encoding, newline="")
