@@ -280,6 +280,29 @@ def redact(text: str) -> str:
     return text
 
 
+# Overlap between the pieces of a long line. It is longer than any known key,
+# so a key that crosses the end of one piece is whole in the next.
+_PIECE_OVERLAP = 300
+
+
+def _search_long_line(line: str, size: int) -> tuple[SecretPattern, re.Match[str]] | None:
+    """Find a known credential in a long line, one overlapping piece at a time.
+
+    Some patterns get slow on very long text, so none of them sees a whole line.
+    """
+    for item in _PATTERNS:
+        for start in range(0, len(line), size - _PIECE_OVERLAP):
+            end = min(start + size, len(line))
+            for found in item.pattern.finditer(line, start, end):
+                # A match that touches the end of a piece may be cut off.
+                cut = found.end() == end < len(line)
+                if not cut and not _PLACEHOLDER.search(found.group(0)):
+                    return item, found
+            if end == len(line):
+                break
+    return None
+
+
 def scan_file_for_secrets(
     file_path: Path,
     repo_root: Path,
@@ -316,18 +339,26 @@ def scan_file_for_secrets(
             **details,
         ))
 
+    def report_known(number: int, line: str, item: SecretPattern) -> None:
+        report(
+            number, line, title=f"{item.name} Detected", description=item.description,
+            severity=item.severity, cwe_id=item.cwe_id, confidence=0.9,
+            rule_id=f"zerra/secrets/{item.name.lower().replace(' ', '-')}",
+        )
+
     for number, line in enumerate(content.splitlines(), start=1):
         if len(line) > max_line_length:
+            # Entropy is left out: minified code is full of random-looking text.
+            if match := _search_long_line(line, max_line_length):
+                item, found = match
+                # Show only the match. The rest of the line may hold other secrets.
+                report_known(number, found.group(0), item)
             continue
         match = next(((item, found) for item in _PATTERNS if (found := item.pattern.search(line))), None)
         if match:
             item, found = match
             if not _PLACEHOLDER.search(found.group(0)):
-                report(
-                    number, line, title=f"{item.name} Detected", description=item.description,
-                    severity=item.severity, cwe_id=item.cwe_id, confidence=0.9,
-                    rule_id=f"zerra/secrets/{item.name.lower().replace(' ', '-')}",
-                )
+                report_known(number, line, item)
             continue
         tokens = _extract_high_entropy_strings(line) if use_entropy else []
         if use_entropy and not tokens and settings_file:
