@@ -20,7 +20,23 @@ from agent.scanner.models import Finding, FindingStatus, ScanResult, ScanStatus,
 
 logger = logging.getLogger("zerra.db")
 
-DB_PATH = os.environ.get("ZERRA_DB_PATH", str(Path(__file__).parent.parent / "zerra.db"))
+def _default_database_path() -> tuple[str, Path | None]:
+    """Choose the path and any new data directory we are responsible for."""
+    configured = os.environ.get("ZERRA_DB_PATH")
+    if configured is not None:
+        return configured, None
+
+    legacy = Path(__file__).parent.parent / "zerra.db"
+    if legacy.exists():
+        # Keep using the old database in place; never start a separate history
+        # or move a database that another process might still have open.
+        return str(legacy), None
+
+    directory = Path.home() / ".zerra"
+    return str(directory / "zerra.db"), directory
+
+
+DB_PATH, _DEFAULT_DATA_DIR = _default_database_path()
 
 
 # The newest completed full scan of each repository.
@@ -62,6 +78,8 @@ class ZerraDatabase:
 
     def __init__(self, db_path: str = DB_PATH) -> None:
         self.db_path = db_path
+        if _DEFAULT_DATA_DIR is not None and db_path == DB_PATH:
+            _DEFAULT_DATA_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._init_schema()
 
     @contextmanager
