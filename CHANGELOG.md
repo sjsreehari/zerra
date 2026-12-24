@@ -22,6 +22,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - Ports are open to your own machine only.
 
 ### Fixed
+- New local installations keep scan history in `~/.zerra/zerra.db` rather than the installed package. Existing databases and configured paths remain in use.
 - Installing with Docker Compose, the installers, and the CI and release workflows.
 - The license is Apache 2.0 everywhere. The README named a different one.
 - AWS keys and generated secrets in `.env` files were missed when the value had no quotes.

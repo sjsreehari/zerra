@@ -72,6 +72,9 @@ Every setting is optional. Copy [.env.example](.env.example) to `.env`, edit it,
 | Get AI fixes from a model on your machine | `OLLAMA_BASE_URL` |
 | Get AI fixes from a cloud provider | `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` |
 | Get notified | `ZERRA_SLACK_WEBHOOK_URL`, `ZERRA_DISCORD_WEBHOOK_URL`, `ZERRA_TEAMS_WEBHOOK_URL` or the `ZERRA_SMTP_` settings |
+| Store scan history in a specific database | `ZERRA_DB_PATH` |
+
+New local installations store history in `~/.zerra/zerra.db`. An existing `agent/zerra.db` next to the installed code is still used in place so its history remains available. If `ZERRA_DB_PATH` is set, it takes precedence over both locations; Docker continues to use `/data/zerra.db`.
 
 A fine-grained GitHub token needs read and write access to contents, pull requests, issues and commit statuses.
 
