@@ -144,6 +144,20 @@ def test_go_ssrf_follows_request_values(tmp_path, source, line, found):
     assert ("zerra/go/ssrf-user-controlled-url" in rules) is found
 
 
+@pytest.mark.parametrize(("line", "found"), [
+    ("n, _ := strconv.Atoi(input)", True),
+    ("f, _ := os.Open(path)", True),
+    ("v, _ := cache[key]", False),
+    ("s, _ := val.(string)", False),
+    ("v, _ := <-ch", False),
+    ("v, _ := <-ctx.Done() // closed", False),
+])
+def test_go_error_ignored_skips_non_error_forms(tmp_path, line, found):
+    write(tmp_path, {"a.go": f"package x\nfunc f() {{\n\t{line}\n}}\n"})
+    rules = [f.rule_id for f in scan(tmp_path).findings]
+    assert ("zerra/go/error-ignored" in rules) is found
+
+
 def test_python_ssrf_follows_values_through_variables(tmp_path):
     write(tmp_path, {"a.py": "def f():\n    raw = request.args.get('u')\n    url = raw.strip()\n    requests.get(url)\n"})
     assert [(f.cwe_id, f.line_start) for f in scan(tmp_path).findings] == [("CWE-918", 4)]
