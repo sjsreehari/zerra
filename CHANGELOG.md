@@ -26,6 +26,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - Installing with Docker Compose, the installers, and the CI and release workflows.
 - The license is Apache 2.0 everywhere. The README named a different one.
 - AWS keys and generated secrets in `.env` files were missed when the value had no quotes.
+- Known credentials on lines longer than 1,000 characters, such as JSON written on one line, were missed.
 - Files saved as UTF-16 or with a byte order mark, which PowerShell and some editors write, were not read correctly.
 - Blocking `CWE-79` in `zerra.yml` also blocked `CWE-798`, and a mistake in the file was ignored. A mistake now fails the check.
 - A GitHub token saved on the settings page was not used for scans or pull request reviews.

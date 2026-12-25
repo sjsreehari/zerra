@@ -186,6 +186,25 @@ def test_encoded_uuid_is_not_a_secret(tmp_path):
     assert len(scan(tmp_path).findings) == 1
 
 
+@pytest.mark.parametrize("offset", [0, 480, 490, 985, 995, 5000])
+def test_known_keys_are_found_on_long_lines(tmp_path, offset):
+    key, password = "AKIAIOSFODNN7EXAMPLE", "hunter2hunter2"
+    line = "[" + "1," * (offset // 2) + f'"{key}",{{"password":"{password}"}},' + "1," * 1000 + "1]"
+    write(tmp_path, {"state.json": line})
+    result = scan(tmp_path)
+    found = [f for f in result.findings if f.rule_id == "zerra/secrets/aws-access-key-id"]
+    assert [(f.line_start, f.code_snippet) for f in found] == [(1, "AKIA…[redacted]")]
+    text = result.model_dump_json()
+    assert key not in text and password not in text
+
+
+@pytest.mark.parametrize("offset", range(960, 1002))
+def test_part_of_a_longer_value_is_not_a_key_on_a_long_line(tmp_path, offset):
+    # 20 characters that look like an AWS key, inside a longer base64 value.
+    write(tmp_path, {"a.json": '"' + "a" * offset + "AKIAIOSFODNN7EXAMPLE" + "a" * 2000 + '"'})
+    assert scan(tmp_path).findings == []
+
+
 # ── Dependencies ──────────────────────────────────────────────────────────────
 
 def test_every_manifest_format_is_read(tmp_path):
