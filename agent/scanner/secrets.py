@@ -280,6 +280,26 @@ def redact(text: str) -> str:
     return text
 
 
+def _find_in_long_line(line: str, size: int) -> tuple[SecretPattern, re.Match[str]] | None:
+    """Find a known credential in a long line, such as minified JSON.
+
+    The line is searched in overlapping pieces, because some patterns take
+    quadratic time on a long run of letters.
+    """
+    step = max(size // 2, 1)
+    for item in _PATTERNS:
+        for start in range(0, len(line), step):
+            end = start + size
+            found = item.pattern.search(line, start, end)
+            if not found or _PLACEHOLDER.search(found.group(0)):
+                continue
+            # A match cut off by the end of this piece is whole in the next one.
+            if found.end() == end < len(line) and found.start() >= start + step:
+                continue
+            return item, found
+    return None
+
+
 def scan_file_for_secrets(
     file_path: Path,
     repo_root: Path,
@@ -317,17 +337,21 @@ def scan_file_for_secrets(
         ))
 
     for number, line in enumerate(content.splitlines(), start=1):
-        if len(line) > max_line_length:
-            continue
-        match = next(((item, found) for item in _PATTERNS if (found := item.pattern.search(line))), None)
+        long_line = len(line) > max_line_length
+        if long_line:
+            match = _find_in_long_line(line, max_line_length)
+        else:
+            match = next(((item, found) for item in _PATTERNS if (found := item.pattern.search(line))), None)
         if match:
             item, found = match
             if not _PLACEHOLDER.search(found.group(0)):
                 report(
-                    number, line, title=f"{item.name} Detected", description=item.description,
+                    number, found.group(0) if long_line else line, title=f"{item.name} Detected", description=item.description,
                     severity=item.severity, cwe_id=item.cwe_id, confidence=0.9,
                     rule_id=f"zerra/secrets/{item.name.lower().replace(' ', '-')}",
                 )
+            continue
+        if long_line:
             continue
         tokens = _extract_high_entropy_strings(line) if use_entropy else []
         if use_entropy and not tokens and settings_file:
