@@ -97,6 +97,46 @@ def test_rules_tell_risky_code_from_its_safe_form(tmp_path, name, line, rule, fo
     assert (f"zerra/{rule}" in rules) is found
 
 
+@pytest.mark.parametrize(("source", "rule"), [
+    ('cur.execute(\n    "SELECT * FROM t WHERE id = "\n    + user_id\n)\n',
+     "zerra/python/sql-injection-concat"),
+    ('cur.execute(\n    f"SELECT * FROM t WHERE id = {user_id}"\n)\n',
+     "zerra/python/sql-injection-fstring"),
+    ('cur.execute(\n    "SELECT * FROM t WHERE id = {}".format(user_id)\n)\n',
+     "zerra/python/sql-injection-format"),
+])
+def test_sql_call_split_over_several_lines_is_reported_at_the_line_it_starts(tmp_path, source, rule):
+    findings = scan(write(tmp_path, {"a.py": source})).findings
+    assert [(f.line_start, f.rule_id) for f in findings] == [(1, rule)]
+
+
+@pytest.mark.parametrize("source", [
+    'cur.execute(\n    "SELECT * FROM t WHERE id = 1"\n)\n',
+    'cur.execute(\n    "SELECT * FROM t WHERE id = %s",\n    (user_id,),\n)\n',
+])
+def test_constant_sql_split_over_several_lines_is_not_reported(tmp_path, source):
+    assert scan(write(tmp_path, {"a.py": source})).findings == []
+
+
+def test_comment_inside_a_sql_call_does_not_hide_it(tmp_path):
+    source = ('cur.execute(  # build the query\n'
+              '    # keep the id a value\n'
+              '    "SELECT * FROM t WHERE id = " + user_id\n'
+              ')\n')
+    findings = scan(write(tmp_path, {"a.py": source})).findings
+    assert [(f.line_start, f.rule_id) for f in findings] == [(1, "zerra/python/sql-injection-concat")]
+
+
+def test_a_bracket_in_a_string_does_not_join_statements(tmp_path):
+    source = ('opening = "("\n'
+              'cur.execute(\n'
+              '    "SELECT * FROM t WHERE id = " + user_id\n'
+              ')\n'
+              'closing = ")"\n')
+    findings = scan(write(tmp_path, {"a.py": source})).findings
+    assert [(f.line_start, f.rule_id) for f in findings] == [(2, "zerra/python/sql-injection-concat")]
+
+
 @pytest.mark.parametrize(("line", "found"), [
     ("RUN curl https://example.com/setup.sh | sh", True),
     ("RUN curl https://example.com/file | sha256sum", False),
