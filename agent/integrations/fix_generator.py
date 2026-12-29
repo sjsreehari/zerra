@@ -24,9 +24,13 @@ Part = str | ast.expr
 def _suggest(finding: Finding, fixed: str, why: str, *, original: str | None = None,
              auto: bool = True, needs: str | None = None) -> FixSuggestion:
     source = original if original is not None else finding.code_snippet or ""
+    # The snippet of a match spread over several lines is joined text, not a
+    # verbatim slice of the file, so it cannot be replaced automatically.
+    one_line = finding.line_end in (None, finding.line_start)
     return FixSuggestion(
         file_path=finding.file_path or "", original_code=source, fixed_code=fixed, explanation=why,
-        auto_applicable=auto and fixed != source and "[redacted]" not in source, requires_import=needs,
+        auto_applicable=auto and one_line and fixed != source and "[redacted]" not in source,
+        requires_import=needs,
     )
 
 

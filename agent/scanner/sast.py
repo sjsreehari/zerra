@@ -10,6 +10,7 @@ arguments are written over several lines is still read as one call.
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -227,15 +228,61 @@ def _statement_blocks(lines: list[tuple[int, str]], language: str) -> list[list[
     return blocks
 
 
-def _block_matches(rule: SASTRule, blocks: list[list[tuple[int, str]]]) -> list[tuple[int, str]]:
-    """Match a rule against each statement; report the line the match starts on."""
-    matches: list[tuple[int, str]] = []
+def _argument_end(text: str, open_index: int) -> int:
+    """Where the first argument of the call at ``text[open_index]`` ends.
+
+    The result is the index of the comma after the first argument, or of the
+    closing bracket when the call has only one argument.
+    """
+    depth = 0
+    quote = ""
+    index = open_index + 1
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == "\\":
+                index += 2
+                continue
+            if text.startswith(quote, index):
+                index += len(quote)
+                quote = ""
+                continue
+            index += 1
+            continue
+        if char in "\"'":
+            quote = char * 3 if text.startswith(char * 3, index) else char
+            index += len(quote)
+            continue
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            if depth == 0:
+                return index
+            depth -= 1
+        elif char == "," and depth == 0:
+            return index
+        index += 1
+    return len(text)
+
+
+_CALL = re.compile(r"[A-Za-z_][\w.]*\s*\(")
+
+
+def _block_matches(
+    rule: SASTRule,
+    blocks: list[list[tuple[int, str]]],
+    reported: set[int],
+) -> list[tuple[int, str, int]]:
+    """Find matches a single line does not show, reading each statement whole.
+
+    Only matches inside the first argument of a call count, so a pattern cannot
+    run on past the call or into the next argument. ``reported`` holds the
+    lines the line scan already reported. Returns ``(start line, statement,
+    end line)`` for every new match.
+    """
+    matches: list[tuple[int, str, int]] = []
     for block in blocks:
-        if len(block) == 1:
-            number, text = block[0]
-            text = text.strip()
-            if rule.pattern.search(text):
-                matches.append((number, text))
+        if len(block) < 2:
             continue
         pieces: list[str] = []
         starts: list[tuple[int, int]] = []
@@ -246,16 +293,20 @@ def _block_matches(rule: SASTRule, blocks: list[list[tuple[int, str]]]) -> list[
             pieces.append(text)
             offset += len(text) + 1
         joined = " ".join(pieces)
-        found = rule.pattern.search(joined)
-        if not found:
-            continue
-        number = starts[0][1]
-        for start, line_number in starts:
-            if start <= found.start():
-                number = line_number
-            else:
-                break
-        matches.append((number, joined))
+        positions = [start for start, _ in starts]
+        seen: set[int] = set()
+        for call in _CALL.finditer(joined):
+            fragment = joined[call.start():_argument_end(joined, call.end() - 1)]
+            for hit in rule.pattern.finditer(fragment):
+                start = call.start() + hit.start()
+                if start in seen:
+                    continue
+                seen.add(start)
+                line = starts[max(bisect_right(positions, start) - 1, 0)][1]
+                end = starts[max(bisect_right(positions, start + hit.end() - 1) - 1, 0)][1]
+                if line == end and line in reported:
+                    continue
+                matches.append((line, joined, end))
     return matches
 
 
@@ -292,17 +343,16 @@ def scan_file_with_rules(
         if rule.negative_pattern and rule.negative_pattern.search(content):
             continue
         if rule.multiline:
+            matches = [(number, line, number) for number, line in lines if rule.pattern.search(line)]
             if blocks is None:
                 blocks = _statement_blocks(lines, language)
             if blocks:
-                matches = _block_matches(rule, blocks)
-            else:
-                matches = [(number, line) for number, line in lines if rule.pattern.search(line)]
+                matches += _block_matches(rule, blocks, {number for number, _, _ in matches})
         elif rule.source:
-            matches = _flow_matches(rule, lines)
+            matches = [(number, line, number) for number, line in _flow_matches(rule, lines)]
         else:
-            matches = [(number, line) for number, line in lines if rule.pattern.search(line)]
-        for number, line in matches:
+            matches = [(number, line, number) for number, line in lines if rule.pattern.search(line)]
+        for number, line, end in matches:
             findings.append(Finding(
                 title=rule.title,
                 description=rule.description,
@@ -312,7 +362,7 @@ def scan_file_with_rules(
                 owasp_category=rule.owasp_category,
                 file_path=relative,
                 line_start=number,
-                line_end=number,
+                line_end=end,
                 code_snippet=redact(line.strip())[:300],
                 rule_id=rule.id,
                 confidence=rule.confidence,
