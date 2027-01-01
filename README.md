@@ -88,6 +88,11 @@ To review pull requests, add a webhook to your repository for pull request event
 
 List them in `.zerraignore`, which uses the same format as `.gitignore`.
 
+For Python notebooks, the source-size limit (500 KiB by default) applies to the
+combined code cells, not to saved plots, outputs or Markdown. The notebook
+file itself must be at most 16 MiB. If either limit is exceeded the static
+code scan skips that notebook and includes a warning in the scan report.
+
 ## Privacy
 
 - Your code stays on your machine unless you ask for an AI fix from a cloud provider. That sends the code around the problem to the provider you set up.

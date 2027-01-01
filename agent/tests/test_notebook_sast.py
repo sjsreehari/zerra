@@ -8,7 +8,11 @@ from agent.__main__ import main, render
 from agent.integrations.fix_generator import generate_fix
 from agent.integrations.patching import PatchError, apply_fix_to_text
 from agent.integrations.pr_feedback import format_scan_comment
-from agent.scanner.models import Finding, FixSuggestion, ScanConfig, ScanStatus
+from agent.notifications.channels.discord import DiscordChannel
+from agent.notifications.channels.slack import SlackChannel
+from agent.notifications.channels.whatsapp import WhatsAppChannel
+from agent.policy_engine import PolicyEngine
+from agent.scanner.models import Finding, FixSuggestion, ScanConfig, ScanResult, ScanStatus
 from agent.scanner.repo_scanner import RepoScanner
 from agent.scanner.sast import load_all_rules, scan_file_with_rules
 from agent.scanner.sarif import scan_to_sarif
@@ -137,3 +141,82 @@ async def test_no_pattern_or_llm_patch_even_with_cached_fix(tmp_path, monkeypatc
     assert await llm_fix.generate_fix_with_llm(finding) is None
     with pytest.raises(PatchError, match="Notebook fixes must be made manually"):
         apply_fix_to_text(path.read_text(encoding="utf-8"), finding.fix_suggestion)
+
+
+def test_multiline_sql_is_scanned_within_a_cell_not_across_cells(tmp_path):
+    statement = ['cursor.execute(\n', '    f"SELECT {row_id}"\n', ')\n']
+    path = notebook(tmp_path / "queries.ipynb", [
+        cell("heading", "markdown"), cell(["row_id = 7\n", *statement]),
+        cell(statement[:1]), cell(statement[1:]),
+        cell('cursor.execute(\n    "SELECT ?", (row_id,)\n)\n'),
+    ])
+    findings = [f for f in scan(tmp_path).findings if f.rule_id == "zerra/python/sql-injection-fstring"]
+    assert [f.location for f in findings] == [f"{path.name}: cell 2, line 2"]
+    assert findings[0].line_start is findings[0].line_end is findings[0].fix_suggestion is None
+
+
+def test_cli_scans_code_in_notebook_with_large_plot(tmp_path, capsys):
+    path = notebook(tmp_path / "plot.ipynb", [
+        cell("heading", "markdown"),
+        cell(["%matplotlib inline\n", COMMAND], outputs=[
+            {"output_type": "display_data", "data": {"image/png": "A" * (900 * 1024)}},
+        ]),
+    ])
+    original = path.read_bytes()
+    assert main(["scan", str(tmp_path), "--offline", "--format", "json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    matches = [f for f in result["findings"] if f["rule_id"] == "zerra/python/command-injection-os"]
+    assert [(f["metadata"]["notebook_cell"], f["metadata"]["notebook_line"]) for f in matches] == [(2, 2)]
+    assert matches[0]["fix_suggestion"] is None and not result["warnings"]
+    assert path.read_bytes() == original
+
+
+def test_source_budget_counts_utf8_bytes_across_cells_or_skips_whole_notebook(tmp_path):
+    tail = "é" * 400
+    prefix = COMMAND + "\n#"
+    first = prefix + "x" * (1024 - len((prefix + tail).encode("utf-8")))
+    path = tmp_path / "budget.ipynb"
+    notebook(path, [cell(first), cell(tail)])
+    result = scan(tmp_path, max_file_size_kb=1, enable_secrets=False)
+    assert any(f.rule_id == "zerra/python/command-injection-os" for f in result.findings)
+    assert not result.warnings
+
+    notebook(path, [cell(first), cell(tail + "x")])
+    result = scan(tmp_path, max_file_size_kb=1, enable_secrets=False)
+    assert not result.findings
+    assert any(path.name in w and "code cell" in w.lower() for w in result.warnings)
+
+
+def test_large_notebook_container_reports_why_it_was_skipped(tmp_path, monkeypatch):
+    from agent.scanner import sast
+
+    monkeypatch.setattr(sast, "MAX_NOTEBOOK_BYTES", 2048, raising=False)
+    path = notebook(tmp_path / "big.ipynb", [cell(COMMAND, outputs=[{"text": "x" * 2048}])])
+    result = scan(tmp_path, enable_secrets=False)
+    assert not result.findings
+    assert any(path.name in w and "file" in w.lower() for w in result.warnings)
+
+
+@pytest.mark.parametrize("channel", ["slack", "discord", "whatsapp", "policy"])
+@pytest.mark.parametrize(("name", "line", "meta", "expected"), [
+    ("analysis.ipynb", None, {"notebook_cell": 3, "notebook_line": 2}, "analysis.ipynb: cell 3, line 2"),
+    ("example.py", 4, {}, "example.py:4"),
+])
+def test_alerts_and_policy_use_the_finding_location(tmp_path, monkeypatch, channel, name, line, meta, expected):
+    finding = Finding(title="Test finding", description="test", severity="high", vulnerability_type="sast",
+                      cwe_id="CWE-89", file_path=name, line_start=line, metadata=meta)
+    result = ScanResult(repo_url="local", mode="standard", findings=[finding])
+    sent = []
+    if channel == "policy":
+        policy = tmp_path / "zerra.yml"
+        policy.write_text("block_rules:\n  - cwe: CWE-89\n", encoding="utf-8")
+        sent.extend(v.message for v in PolicyEngine(policy).evaluate(result).violations if v.rule == "block:CWE-89")
+    else:
+        obj, method = {
+            "slack": (SlackChannel("unused"), "_send"),
+            "discord": (DiscordChannel("unused"), "_send"),
+            "whatsapp": (WhatsAppChannel("unused", "unused", "unused"), "_send_message"),
+        }[channel]
+        monkeypatch.setattr(obj, method, lambda *parts: sent.extend(parts))
+        obj.send_scan_alert(result, [finding])
+    assert expected in json.dumps(sent)

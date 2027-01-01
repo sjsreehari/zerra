@@ -81,7 +81,7 @@ class DiscordChannel:
             top_lines = []
             for f in sorted(findings, key=lambda x: x.severity.rank)[:5]:
                 emoji = _SEVERITY_EMOJI.get(f.severity, "❓")
-                location = f"`{f.file_path}:{f.line_start}`" if f.file_path else ""
+                location = f"`{f.location}`" if f.file_path else ""
                 top_lines.append(f"{emoji} **{f.title}** {location}")
             fields.append({
                 "name": "📋 Top Findings",

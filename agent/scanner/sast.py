@@ -10,6 +10,7 @@ arguments are written over several lines is still read as one call.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from bisect import bisect_right
 from collections.abc import Iterator
@@ -24,7 +25,10 @@ from agent.scanner.files import collect_files, read_source
 from agent.scanner.models import Finding, Severity, VulnerabilityType
 from agent.scanner.secrets import redact
 
+logger = logging.getLogger(__name__)
+
 MAX_LINE_LENGTH = 2000
+MAX_NOTEBOOK_BYTES = 16 * 1024 * 1024
 
 _LANGUAGES = {
     ".py": "python", ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript",
@@ -312,7 +316,7 @@ def _block_matches(
     return matches
 
 
-def _notebook_cells(content: str) -> Iterator[tuple[int, str]]:
+def _notebook_cells(content: bytes) -> Iterator[tuple[int, str]]:
     """Read Python code cells from notebook JSON, without executing them.
 
     Cell numbers refer to the position among all cells, including Markdown.
@@ -343,32 +347,60 @@ def _notebook_cells(content: str) -> Iterator[tuple[int, str]]:
             yield cell_number, source
 
 
+def _scan_notebook(
+    path: Path, relative: str, rules: list[SASTRule], source_budget: int, warnings: list[str] | None,
+) -> list[Finding]:
+    """Bound the JSON container separately from the total decoded Python source."""
+    def skip(reason: str) -> list[Finding]:
+        message = f"Skipped {relative}: {reason}."
+        if warnings is not None:
+            warnings.append(message)
+        else:
+            logger.warning("%s", message)
+        return []
+
+    file_limit = f"notebook file exceeds {MAX_NOTEBOOK_BYTES:,} bytes"
+    if path.stat().st_size > MAX_NOTEBOOK_BYTES:
+        return skip(file_limit)
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_NOTEBOOK_BYTES + 1)
+    if len(raw) > MAX_NOTEBOOK_BYTES:
+        return skip(file_limit)
+
+    # Check the whole budget before scanning: do not return partial results.
+    cells: list[tuple[int, str]] = []
+    remaining = source_budget
+    for number, source in _notebook_cells(raw):
+        remaining -= len(source.encode("utf-8", errors="surrogatepass"))
+        if remaining < 0:
+            return skip(f"combined code cell source exceeds {source_budget:,} bytes")
+        cells.append((number, source))
+    return [finding for number, source in cells
+            for finding in _scan_source(source, path, relative, "python", rules, cell_number=number)]
+
+
 def scan_file_with_rules(
     file_path: Path,
     repo_root: Path,
     rules: list[SASTRule],
     *,
     max_file_size_kb: int = 500,
+    warnings: list[str] | None = None,
 ) -> list[Finding]:
     """Scan one file against every applicable rule."""
     notebook = file_path.suffix.lower() == ".ipynb"
     language = "python" if notebook else language_of(file_path)
     if language is None:
         return []
+    relative = file_path.relative_to(repo_root).as_posix()
     try:
+        if notebook:
+            return _scan_notebook(file_path, relative, rules, max_file_size_kb * 1024, warnings)
         if file_path.stat().st_size > max_file_size_kb * 1024:
             return []
         content = read_source(file_path)
     except OSError:
         return []
-
-    relative = file_path.relative_to(repo_root).as_posix()
-    if notebook:
-        # A cell is its own scan unit: notebook execution order is not reliable.
-        return [
-            finding for cell_number, source in _notebook_cells(content)
-            for finding in _scan_source(source, file_path, relative, language, rules, cell_number=cell_number)
-        ]
     return _scan_source(content, file_path, relative, language, rules)
 
 

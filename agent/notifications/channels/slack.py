@@ -45,7 +45,7 @@ class SlackChannel:
                        f"#{scan_result.pull_request}>"
         worst = sorted(findings, key=lambda f: f.severity.rank)[:8]
         listing = "\n".join(
-            f"• *{f.severity.value.upper()}* {_escape(f.title)}: `{_escape(f.file_path or '-')}:{f.line_start or '-'}`"
+            f"• *{f.severity.value.upper()}* {_escape(f.title)}: `{_escape(f.location or '-')}`"
             for f in worst
         )
         blocks = [self._section(subject)]

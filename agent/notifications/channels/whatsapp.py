@@ -84,7 +84,7 @@ class WhatsAppChannel:
                 emoji = severity_emojis.get(f.severity.value, "❓")
                 lines.append(f"{emoji} {f.title}")
                 if f.file_path:
-                    lines.append(f"   ↳ {f.file_path}:{f.line_start}")
+                    lines.append(f"   ↳ {f.location}")
 
         lines.append("\n_Sent by Zerra Security Scanner_")
 
