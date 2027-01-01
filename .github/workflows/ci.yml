@@ -41,7 +41,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Website, folder: frontend, check: npm run lint && npm run build }
+          - { name: Website, folder: frontend, check: npm test && npm run lint && npm run build }
           - { name: CLI, folder: cli, check: npm test }
     defaults:
       run:

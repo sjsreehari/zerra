@@ -34,7 +34,7 @@ npm run dev
 | --- | --- |
 | Agent | `ruff check agent && python -m pytest` |
 | Agent, tests that use the internet | `python -m pytest -m network` |
-| Website | `npm run lint && npm run build` in `frontend/` |
+| Website | `npm test && npm run lint && npm run build` in `frontend/` |
 | Command line | `npm test` in `cli/` |
 
 GitHub Actions runs the same commands on every pull request, and starts the Docker setup as well.
