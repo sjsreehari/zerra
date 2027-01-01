@@ -15,6 +15,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - Dismissing and restoring findings, `.zerraignore`, and rules for command injection, path traversal and other common problems.
 - Notifications by Discord, Microsoft Teams and email.
 - The average time problems stay open, on the dashboard.
+- A thank-you comment with an [Open Pass](https://getopenpass.dev) stamp when a contributor's first pull request is merged.
 
 ### Changed
 - The website and dashboard are new, and show only real data.
