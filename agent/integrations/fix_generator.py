@@ -314,6 +314,9 @@ def generate_fix(finding: Finding, file_content: str | None = None) -> Optional[
     Pass ``file_content`` for better results: it shows which database driver is
     used and where a query runs.
     """
+    # Notebook findings use cell coordinates, not replaceable JSON source lines.
+    if finding.file_path and finding.file_path.lower().endswith(".ipynb"):
+        return None
     if finding.fix_suggestion is not None and file_content is None:
         return finding.fix_suggestion
     if not finding.file_path:

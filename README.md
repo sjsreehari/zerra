@@ -9,7 +9,7 @@ Zerra finds security problems in your code, suggests fixes and opens pull reques
 
 ## What it does
 
-- **Scans code** in Python, JavaScript, TypeScript, Go, Java, PHP and Rust, plus Dockerfiles, shell scripts and configuration files.
+- **Scans code** in Python, JavaScript, TypeScript, Go, Java, PHP and Rust, plus Dockerfiles, shell scripts and configuration files. Python Jupyter notebooks (`.ipynb`) are checked cell by cell; findings report the cell and its line number, and fixes are manual.
 - **Finds secrets** such as cloud keys, tokens and private keys.
 - **Checks dependencies** against the [OSV](https://osv.dev) vulnerability database and exports a list of them (CycloneDX SBOM).
 - **Opens pull requests** with a fix. The fix is made in a separate Git worktree, so your working copy is not touched. If Docker is available, your tests run in a container first.

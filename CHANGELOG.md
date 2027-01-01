@@ -8,6 +8,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ## 0.3.0 - Unreleased
 
 ### Added
+- Scan Python Jupyter notebook code cells without executing them, report one-based cell and line numbers, and leave notebook fixes to a person.
 - A live demo on the website that runs the real scanner on pasted code or a public GitHub repository.
 - `zerra-agent scan`, which needs only Python, with table, JSON, SARIF and CycloneDX output and `--fail-on` for builds.
 - Pull request reviews through a webhook, with a comment and a commit status. The webhook tests build on work by @kirbx01.

@@ -212,6 +212,10 @@ async def generate_fix_with_llm(
     """
     import asyncio
 
+    # Notebook patches need JSON-aware editing; never send them to a model.
+    if finding.file_path and finding.file_path.lower().endswith(".ipynb"):
+        return None
+
     # 1. Pattern-based (instant)
     pattern_fix = generate_fix(finding, file_content)
     if pattern_fix:

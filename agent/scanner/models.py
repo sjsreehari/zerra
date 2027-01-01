@@ -103,10 +103,21 @@ class Finding(BaseModel):
     cve_id: Optional[str] = None
 
     @property
+    def location(self) -> str:
+        """A human-readable file location, including notebook cell coordinates."""
+        cell, line = self.metadata.get("notebook_cell"), self.metadata.get("notebook_line")
+        if isinstance(cell, int) and isinstance(line, int):
+            return f"{self.file_path}: cell {cell}, line {line}"
+        return f"{self.file_path}:{self.line_start}" if self.line_start else self.file_path or ""
+
+    @property
     def fingerprint(self) -> str:
         """Identity that survives rescans and line shifts: rule, file and code."""
         code = re.sub(r"\s+", "", self.code_snippet or self.package_name or self.title)
-        return hashlib.sha256(f"{self.rule_id}|{self.file_path}|{code}".encode()).hexdigest()[:16]
+        identity = f"{self.rule_id}|{self.file_path}|{code}"
+        if self.metadata.get("notebook_cell") is not None:
+            identity += f"|cell:{self.metadata['notebook_cell']}"
+        return hashlib.sha256(identity.encode()).hexdigest()[:16]
 
 
 class ScanConfig(BaseModel):

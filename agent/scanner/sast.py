@@ -9,8 +9,10 @@ arguments are written over several lines is still read as one call.
 
 from __future__ import annotations
 
+import json
 import re
 from bisect import bisect_right
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -310,6 +312,37 @@ def _block_matches(
     return matches
 
 
+def _notebook_cells(content: str) -> Iterator[tuple[int, str]]:
+    """Read Python code cells from notebook JSON, without executing them.
+
+    Cell numbers refer to the position among all cells, including Markdown.
+    Jupyter permits either one string or an array of source strings.
+    """
+    try:
+        notebook = json.loads(content)
+    except (ValueError, RecursionError):
+        return
+    if not isinstance(notebook, dict) or not isinstance(notebook.get("cells"), list):
+        return
+    metadata = notebook.get("metadata")
+    if isinstance(metadata, dict):
+        language_info = metadata.get("language_info")
+        kernelspec = metadata.get("kernelspec")
+        language = language_info.get("name") if isinstance(language_info, dict) else None
+        if not language and isinstance(kernelspec, dict):
+            language = kernelspec.get("language")
+        if isinstance(language, str) and language.lower() not in ("python", "python2", "python3"):
+            return
+    for cell_number, cell in enumerate(notebook["cells"], start=1):
+        if not isinstance(cell, dict) or cell.get("cell_type") != "code":
+            continue
+        source = cell.get("source")
+        if isinstance(source, list) and all(isinstance(line, str) for line in source):
+            source = "".join(source)
+        if isinstance(source, str):
+            yield cell_number, source
+
+
 def scan_file_with_rules(
     file_path: Path,
     repo_root: Path,
@@ -318,7 +351,8 @@ def scan_file_with_rules(
     max_file_size_kb: int = 500,
 ) -> list[Finding]:
     """Scan one file against every applicable rule."""
-    language = language_of(file_path)
+    notebook = file_path.suffix.lower() == ".ipynb"
+    language = "python" if notebook else language_of(file_path)
     if language is None:
         return []
     try:
@@ -329,6 +363,24 @@ def scan_file_with_rules(
         return []
 
     relative = file_path.relative_to(repo_root).as_posix()
+    if notebook:
+        # A cell is its own scan unit: notebook execution order is not reliable.
+        return [
+            finding for cell_number, source in _notebook_cells(content)
+            for finding in _scan_source(source, file_path, relative, language, rules, cell_number=cell_number)
+        ]
+    return _scan_source(content, file_path, relative, language, rules)
+
+
+def _scan_source(
+    content: str,
+    file_path: Path,
+    relative: str,
+    language: str,
+    rules: list[SASTRule],
+    *,
+    cell_number: int | None = None,
+) -> list[Finding]:
     lines = [
         (number, line) for number, line in enumerate(content.splitlines(), start=1)
         if len(line) <= MAX_LINE_LENGTH and not _is_comment(line.strip(), language)
@@ -353,20 +405,26 @@ def scan_file_with_rules(
         else:
             matches = [(number, line, number) for number, line in lines if rule.pattern.search(line)]
         for number, line, end in matches:
+            metadata = {"fix_hint": rule.fix_hint} if rule.fix_hint else {}
+            description = rule.description
+            if cell_number is not None:
+                metadata.update(notebook_cell=cell_number, notebook_line=number)
+                description = f"{description} (Notebook cell {cell_number}, line {number}.)"
             findings.append(Finding(
                 title=rule.title,
-                description=rule.description,
+                description=description,
                 severity=rule.severity,
                 vulnerability_type=rule.vulnerability_type,
                 cwe_id=rule.cwe_id,
                 owasp_category=rule.owasp_category,
                 file_path=relative,
-                line_start=number,
-                line_end=end,
+                # Cell-relative lines are not physical lines in the JSON file.
+                line_start=number if cell_number is None else None,
+                line_end=end if cell_number is None else None,
                 code_snippet=redact(line.strip())[:300],
                 rule_id=rule.id,
                 confidence=rule.confidence,
-                metadata={"fix_hint": rule.fix_hint} if rule.fix_hint else {},
+                metadata=metadata,
             ))
             if rule.once:
                 break

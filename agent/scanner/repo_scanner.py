@@ -169,7 +169,8 @@ class RepoScanner:
                     and finding.cwe_id in ("CWE-798", "CWE-259")):
                 continue
             # Two rules for the same weakness on one line are one problem.
-            key = (*place, finding.package_name or finding.cwe_id or finding.rule_id)
+            cell_location = (finding.metadata.get("notebook_cell"), finding.metadata.get("notebook_line"))
+            key = (*place, *cell_location, finding.package_name or finding.cwe_id or finding.rule_id)
             unique.setdefault(key, finding)
         return sorted(unique.values(), key=lambda f: (f.severity.rank, f.file_path or "", f.line_start or 0))
 
