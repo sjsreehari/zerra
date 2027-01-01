@@ -281,7 +281,7 @@ class PolicyEngine:
                 if blocked_cwe and f.cwe_id and f.cwe_id.upper() == str(blocked_cwe).upper():
                     violations.append(PolicyViolation(
                         rule=f"block:{blocked_cwe}",
-                        message=f"Blocked finding: {f.title} [{f.cwe_id}] in {f.file_path}:{f.line_start}",
+                        message=f"Blocked finding: {f.title} [{f.cwe_id}] in {f.location or '-'}",
                         severity="error",
                     ))
                     break

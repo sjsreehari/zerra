@@ -126,7 +126,9 @@ class RepoScanner:
             if config.enable_secrets:
                 findings += scan_file_for_secrets(path, folder)
             if rules:
-                findings += scan_file_with_rules(path, folder, rules, max_file_size_kb=config.max_file_size_kb)
+                findings += scan_file_with_rules(
+                    path, folder, rules, max_file_size_kb=config.max_file_size_kb, warnings=result.warnings,
+                )
 
         # A quick scan skips dependencies unless the change touched a manifest.
         manifest_changed = bool(config.target_paths) and any(is_manifest(relative) for _, relative in project)
@@ -145,6 +147,9 @@ class RepoScanner:
         cache: dict[str, str] = {}
         for finding in findings:
             name = finding.file_path or ""
+            # Notebook fixes are manual: do not reread and cache all saved outputs.
+            if name.lower().endswith(".ipynb"):
+                continue
             if name not in cache:
                 try:
                     cache[name] = read_source(project.root / name)
@@ -169,7 +174,8 @@ class RepoScanner:
                     and finding.cwe_id in ("CWE-798", "CWE-259")):
                 continue
             # Two rules for the same weakness on one line are one problem.
-            key = (*place, finding.package_name or finding.cwe_id or finding.rule_id)
+            cell_location = (finding.metadata.get("notebook_cell"), finding.metadata.get("notebook_line"))
+            key = (*place, *cell_location, finding.package_name or finding.cwe_id or finding.rule_id)
             unique.setdefault(key, finding)
         return sorted(unique.values(), key=lambda f: (f.severity.rank, f.file_path or "", f.line_start or 0))
 

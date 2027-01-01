@@ -40,6 +40,8 @@ def apply_fix_to_text(content: str, fix: FixSuggestion) -> str:
     a fix can never land on the wrong occurrence. Fixes are written with LF line
     endings, and a file that uses CRLF keeps them.
     """
+    if fix.file_path.lower().endswith(".ipynb"):
+        raise PatchError("Notebook fixes must be made manually")
     if "\r\n" in content:
         unix = content.replace("\r\n", "\n")
         if unix.replace("\n", "\r\n") != content:

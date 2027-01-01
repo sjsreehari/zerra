@@ -34,7 +34,7 @@ def _block(code: str) -> str:
 
 def _details(finding: Finding) -> str:
     severity = finding.severity.value
-    where = _inline(f"{finding.file_path}:{finding.line_start}" if finding.line_start else finding.file_path or "")
+    where = _inline(finding.location)
     cwe = f" ({finding.cwe_id})" if finding.cwe_id else ""
     body = [
         f"<details>\n<summary>{_BADGES[severity]} <b>{severity.capitalize()}: {_inline(finding.title)}</b>{cwe} "

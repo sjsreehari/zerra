@@ -22,7 +22,7 @@ def _table(result: ScanResult) -> str:
         f"({result.files_scanned} files, {result.duration_seconds or 0:.1f}s)",
     ]
     for finding in result.findings:
-        where = f"{finding.file_path}:{finding.line_start}" if finding.line_start else finding.file_path
+        where = finding.location
         lines += ["", f"{finding.severity.value.upper():<9}{finding.title}", f"         {where}  {finding.cwe_id or ''}"]
         fix = finding.fix_suggestion
         advice = fix.explanation if fix else finding.metadata.get("fix_hint")

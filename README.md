@@ -9,7 +9,7 @@ Zerra finds security problems in your code, suggests fixes and opens pull reques
 
 ## What it does
 
-- **Scans code** in Python, JavaScript, TypeScript, Go, Java, PHP and Rust, plus Dockerfiles, shell scripts and configuration files.
+- **Scans code** in Python, JavaScript, TypeScript, Go, Java, PHP and Rust, plus Dockerfiles, shell scripts and configuration files. Python Jupyter notebooks (`.ipynb`) are checked cell by cell; findings report the cell and its line number, and fixes are manual.
 - **Finds secrets** such as cloud keys, tokens and private keys.
 - **Checks dependencies** against the [OSV](https://osv.dev) vulnerability database and exports a list of them (CycloneDX SBOM).
 - **Opens pull requests** with a fix. The fix is made in a separate Git worktree, so your working copy is not touched. If Docker is available, your tests run in a container first.
@@ -87,6 +87,11 @@ To review pull requests, add a webhook to your repository for pull request event
 ### Files to skip
 
 List them in `.zerraignore`, which uses the same format as `.gitignore`.
+
+For Python notebooks, the source-size limit (500 KiB by default) applies to the
+combined code cells, not to saved plots, outputs or Markdown. The notebook
+file itself must be at most 16 MiB. If either limit is exceeded the static
+code scan skips that notebook and includes a warning in the scan report.
 
 ## Privacy
 

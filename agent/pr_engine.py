@@ -131,7 +131,7 @@ def _cwe_link(finding: Finding) -> str:
 
 
 def _summary_table(finding: Finding) -> str:
-    where = f"{finding.file_path}:{finding.line_start}" if finding.line_start else finding.file_path
+    where = finding.location
     return (
         "| Severity | Type | Weakness | Location |\n|---|---|---|---|\n"
         f"| {finding.severity.value} | {finding.vulnerability_type.value} | {_cwe_link(finding)} | `{where}` |"
