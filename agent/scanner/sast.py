@@ -3,11 +3,14 @@
 Rules live in ``agent/scanner/rules/*.yaml`` and are matched line by line. A rule
 with a ``source`` also follows values: it reports ``pattern`` only where its
 ``{value}`` is the source itself or a variable set from it in the same function.
+A rule with ``multiline`` is matched against whole statements, so a call whose
+arguments are written over several lines is still read as one call.
 """
 
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -57,6 +60,8 @@ class SASTRule:
     # For flow rules: where untrusted values come from, and the sink template.
     source: Optional[str] = None
     template: str = ""
+    # Match whole statements, so a call split over several lines is one line.
+    multiline: bool = False
 
 
 def load_rules_from_yaml(yaml_path: Path) -> list[SASTRule]:
@@ -88,6 +93,7 @@ def load_rules_from_yaml(yaml_path: Path) -> list[SASTRule]:
                 once=bool(raw.get("once", False)),
                 source=source,
                 template=template,
+                multiline=bool(raw.get("multiline", False)),
             ))
         except (KeyError, ValueError, re.error) as error:
             raise ValueError(f"Invalid rule {raw.get('id', '?')} in {yaml_path.name}: {error}") from error
@@ -146,6 +152,164 @@ def _flow_matches(rule: SASTRule, lines: list[tuple[int, str]]) -> list[tuple[in
     return matches
 
 
+_TOKEN = re.compile(r"""//|\#|'''|\"\"\"|["'()\[\]{}]""")
+
+
+def _escaped(text: str, index: int) -> bool:
+    """Whether the character at ``index`` is preceded by an odd backslash run."""
+    backslashes = 0
+    while index > 0 and text[index - 1] == "\\":
+        backslashes += 1
+        index -= 1
+    return backslashes % 2 == 1
+
+
+def _statement_blocks(lines: list[tuple[int, str]], language: str) -> list[list[tuple[int, str]]]:
+    """Group lines into statements, so a call split over several lines reads as one.
+
+    A statement continues while a bracket or a quoted string is still open, or
+    the line ends with a backslash. Brackets inside strings and comments do not
+    count. Returns an empty list when every statement fits on one line.
+    """
+    hash_comments = language in _HASH_COMMENTS
+    slash_comments = language in _SLASH_COMMENTS
+    blocks: list[list[tuple[int, str]]] = []
+    block: list[tuple[int, str]] = []
+    depth = 0
+    quote = ""
+    for number, line in lines:
+        balanced = (line.count("(") == line.count(")") and line.count("[") == line.count("]")
+                    and line.count("{") == line.count("}"))
+        if (depth == 0 and not quote and balanced and "'''" not in line and '"""' not in line
+                and not line.rstrip().endswith("\\")):
+            if block:
+                block.append((number, line))
+                blocks.append(block)
+                block = []
+            else:
+                blocks.append([(number, line)])
+            continue
+        code_end = len(line)
+        index = 0
+        while index < len(line):
+            if quote:
+                end = line.find(quote, index)
+                if len(quote) == 1:
+                    while end != -1 and _escaped(line, end):
+                        end = line.find(quote, end + 1)
+                if end == -1:
+                    break
+                index = end + len(quote)
+                quote = ""
+                continue
+            token = _TOKEN.search(line, index)
+            if token is None:
+                break
+            text = token.group(0)
+            index = token.end()
+            if (text == "//" and slash_comments) or (text == "#" and hash_comments):
+                code_end = token.start()
+                break
+            if text in ("'''", '"""', '"', "'"):
+                quote = text
+            elif text in "([{":
+                depth += 1
+            elif text in ")]}":
+                depth = max(depth - 1, 0)
+        code = line[:code_end]
+        block.append((number, code))
+        if depth == 0 and not quote and not code.rstrip().endswith("\\"):
+            blocks.append(block)
+            block = []
+    if block:
+        blocks.append(block)
+    if all(len(item) == 1 for item in blocks):
+        return []
+    return blocks
+
+
+def _argument_end(text: str, open_index: int) -> int:
+    """Where the first argument of the call at ``text[open_index]`` ends.
+
+    The result is the index of the comma after the first argument, or of the
+    closing bracket when the call has only one argument.
+    """
+    depth = 0
+    quote = ""
+    index = open_index + 1
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == "\\":
+                index += 2
+                continue
+            if text.startswith(quote, index):
+                index += len(quote)
+                quote = ""
+                continue
+            index += 1
+            continue
+        if char in "\"'":
+            quote = char * 3 if text.startswith(char * 3, index) else char
+            index += len(quote)
+            continue
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            if depth == 0:
+                return index
+            depth -= 1
+        elif char == "," and depth == 0:
+            return index
+        index += 1
+    return len(text)
+
+
+_CALL = re.compile(r"[A-Za-z_][\w.]*\s*\(")
+
+
+def _block_matches(
+    rule: SASTRule,
+    blocks: list[list[tuple[int, str]]],
+    reported: set[int],
+) -> list[tuple[int, str, int]]:
+    """Find matches a single line does not show, reading each statement whole.
+
+    Only matches inside the first argument of a call count, so a pattern cannot
+    run on past the call or into the next argument. ``reported`` holds the
+    lines the line scan already reported. Returns ``(start line, statement,
+    end line)`` for every new match.
+    """
+    matches: list[tuple[int, str, int]] = []
+    for block in blocks:
+        if len(block) < 2:
+            continue
+        pieces: list[str] = []
+        starts: list[tuple[int, int]] = []
+        offset = 0
+        for number, text in block:
+            text = text.strip()
+            starts.append((offset, number))
+            pieces.append(text)
+            offset += len(text) + 1
+        joined = " ".join(pieces)
+        positions = [start for start, _ in starts]
+        seen: set[int] = set()
+        for call in _CALL.finditer(joined):
+            fragment = joined[call.start():_argument_end(joined, call.end() - 1)]
+            for hit in rule.pattern.finditer(fragment):
+                start = call.start() + hit.start()
+                if start in seen:
+                    continue
+                seen.add(start)
+                line = starts[max(bisect_right(positions, start) - 1, 0)][1]
+                end = starts[max(bisect_right(positions, start + hit.end() - 1) - 1, 0)][1]
+                if line == end and line in reported:
+                    continue
+                matches.append((line, joined, end))
+    return matches
+
+
 def scan_file_with_rules(
     file_path: Path,
     repo_root: Path,
@@ -170,6 +334,7 @@ def scan_file_with_rules(
         if len(line) <= MAX_LINE_LENGTH and not _is_comment(line.strip(), language)
     ]
     findings: list[Finding] = []
+    blocks: list[list[tuple[int, str]]] | None = None
     for rule in rules:
         if rule.languages and language not in rule.languages:
             continue
@@ -177,11 +342,17 @@ def scan_file_with_rules(
             continue
         if rule.negative_pattern and rule.negative_pattern.search(content):
             continue
-        matches = (
-            _flow_matches(rule, lines) if rule.source
-            else [(number, line) for number, line in lines if rule.pattern.search(line)]
-        )
-        for number, line in matches:
+        if rule.multiline:
+            matches = [(number, line, number) for number, line in lines if rule.pattern.search(line)]
+            if blocks is None:
+                blocks = _statement_blocks(lines, language)
+            if blocks:
+                matches += _block_matches(rule, blocks, {number for number, _, _ in matches})
+        elif rule.source:
+            matches = [(number, line, number) for number, line in _flow_matches(rule, lines)]
+        else:
+            matches = [(number, line, number) for number, line in lines if rule.pattern.search(line)]
+        for number, line, end in matches:
             findings.append(Finding(
                 title=rule.title,
                 description=rule.description,
@@ -191,7 +362,7 @@ def scan_file_with_rules(
                 owasp_category=rule.owasp_category,
                 file_path=relative,
                 line_start=number,
-                line_end=number,
+                line_end=end,
                 code_snippet=redact(line.strip())[:300],
                 rule_id=rule.id,
                 confidence=rule.confidence,

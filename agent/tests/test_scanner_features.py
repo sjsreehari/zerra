@@ -97,6 +97,108 @@ def test_rules_tell_risky_code_from_its_safe_form(tmp_path, name, line, rule, fo
     assert (f"zerra/{rule}" in rules) is found
 
 
+@pytest.mark.parametrize(("source", "rule"), [
+    ('cur.execute(\n    "SELECT * FROM t WHERE id = "\n    + user_id\n)\n',
+     "zerra/python/sql-injection-concat"),
+    ('cur.execute(\n    f"SELECT * FROM t WHERE id = {user_id}"\n)\n',
+     "zerra/python/sql-injection-fstring"),
+    ('cur.execute(\n    "SELECT * FROM t WHERE id = {}".format(user_id)\n)\n',
+     "zerra/python/sql-injection-format"),
+])
+def test_sql_call_split_over_several_lines_is_reported_at_the_line_it_starts(tmp_path, source, rule):
+    findings = scan(write(tmp_path, {"a.py": source})).findings
+    assert [(f.line_start, f.rule_id) for f in findings] == [(1, rule)]
+
+
+@pytest.mark.parametrize("source", [
+    'cur.execute(\n    "SELECT * FROM t WHERE id = 1"\n)\n',
+    'cur.execute(\n    "SELECT * FROM t WHERE id = %s",\n    (user_id,),\n)\n',
+])
+def test_constant_sql_split_over_several_lines_is_not_reported(tmp_path, source):
+    assert scan(write(tmp_path, {"a.py": source})).findings == []
+
+
+def test_comment_inside_a_sql_call_does_not_hide_it(tmp_path):
+    source = ('cur.execute(  # build the query\n'
+              '    # keep the id a value\n'
+              '    "SELECT * FROM t WHERE id = " + user_id\n'
+              ')\n')
+    findings = scan(write(tmp_path, {"a.py": source})).findings
+    assert [(f.line_start, f.rule_id) for f in findings] == [(1, "zerra/python/sql-injection-concat")]
+
+
+def test_a_bracket_in_a_string_does_not_join_statements(tmp_path):
+    source = ('opening = "("\n'
+              'cur.execute(\n'
+              '    "SELECT * FROM t WHERE id = " + user_id\n'
+              ')\n'
+              'closing = ")"\n')
+    findings = scan(write(tmp_path, {"a.py": source})).findings
+    assert [(f.line_start, f.rule_id) for f in findings] == [(2, "zerra/python/sql-injection-concat")]
+
+
+@pytest.mark.parametrize("source", [
+    'rows = [\n'
+    '    cur.execute(f"SELECT * FROM a WHERE id={x}"),\n'
+    '    cur.execute(f"SELECT * FROM b WHERE id={y}"),\n'
+    ']\n',
+    'asyncio.gather(\n'
+    '    cur.execute(f"SELECT * FROM a WHERE id={x}"),\n'
+    '    cur.execute(f"SELECT * FROM b WHERE id={y}"),\n'
+    ')\n',
+])
+def test_every_call_in_a_multi_line_statement_is_reported(tmp_path, source):
+    findings = scan(write(tmp_path, {"a.py": source})).findings
+    assert [f.line_start for f in findings] == [2, 3]
+
+
+def test_a_one_line_call_inside_brackets_keeps_its_own_line(tmp_path):
+    source = ('import sqlite3\n'
+              'rows = list(\n'
+              '    cur.execute(f"SELECT * FROM a WHERE id={x}")\n'
+              ')\n')
+    findings = scan(write(tmp_path, {"a.py": source})).findings
+    assert len(findings) == 1
+    found = findings[0]
+    assert found.line_start == found.line_end == 3
+    assert found.code_snippet == 'cur.execute(f"SELECT * FROM a WHERE id={x}")'
+    assert found.fix_suggestion is not None and found.fix_suggestion.auto_applicable
+
+
+def test_a_multi_line_match_is_not_auto_applicable(tmp_path):
+    source = ('import sqlite3\n'
+              'cur.execute(\n'
+              '    f"SELECT * FROM t WHERE id = {user_id}"\n'
+              ')\n')
+    findings = scan(write(tmp_path, {"a.py": source})).findings
+    assert [(f.line_start, f.line_end) for f in findings] == [(2, 3)]
+    assert findings[0].fix_suggestion is not None
+    assert not findings[0].fix_suggestion.auto_applicable
+
+
+@pytest.mark.parametrize("source", [
+    'cur.execute(\n'
+    '    "SELECT * FROM t WHERE id = %s",\n'
+    '    (offset + 1,),\n'
+    ')\n',
+    'rows = [\n'
+    '    cur.execute("SELECT 1"),\n'
+    '    total + 1,\n'
+    ']\n',
+    'cur.execute(\n'
+    '    "SELECT * FROM t WHERE id = %s",\n'
+    '    (pattern.format(),),\n'
+    ')\n',
+])
+def test_safe_code_over_several_lines_is_not_reported(tmp_path, source):
+    assert scan(write(tmp_path, {"a.py": source})).findings == []
+
+
+def test_a_large_list_of_calls_is_not_reported(tmp_path):
+    source = 'rows = [\n' + '    cur.execute("SELECT 1"),\n' * 2000 + ']\n'
+    assert scan(write(tmp_path, {"a.py": source})).findings == []
+
+
 @pytest.mark.parametrize(("line", "found"), [
     ("RUN curl https://example.com/setup.sh | sh", True),
     ("RUN curl https://example.com/file | sha256sum", False),

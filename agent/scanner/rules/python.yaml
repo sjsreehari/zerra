@@ -10,6 +10,7 @@ rules:
     owasp_category: "A03:2021 Injection"
     fix_hint: "Use parameterized queries: cursor.execute('SELECT * FROM users WHERE id = %s', (user_id,))"
     confidence: 0.9
+    multiline: true
 
   - id: zerra/python/sql-injection-format
     title: "SQL Injection via .format()"
@@ -21,6 +22,7 @@ rules:
     owasp_category: "A03:2021 Injection"
     fix_hint: "Use parameterized queries instead of string formatting."
     confidence: 0.85
+    multiline: true
 
   - id: zerra/python/sql-injection-concat
     title: "SQL Injection via String Concatenation"
@@ -31,6 +33,7 @@ rules:
     cwe_id: "CWE-89"
     owasp_category: "A03:2021 Injection"
     confidence: 0.8
+    multiline: true
 
   # ─── Command Injection ──────────────────────────────
   - id: zerra/python/command-injection-os
