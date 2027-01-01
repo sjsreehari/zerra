@@ -1,0 +1,18 @@
+# Thanks a contributor with one comment when their first pull request is merged.
+# It needs no account or secret: https://www.getopenpass.dev/docs/add-to-your-project
+name: Open Pass
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  stamp:
+    name: Thank a new contributor
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: sjsreehari/open-pass@v1

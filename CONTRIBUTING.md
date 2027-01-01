@@ -52,4 +52,6 @@ Add two tests to `agent/tests/test_scanner_features.py`: code that the rule must
 - Say what changed and why, and link the issue.
 - Update the README when a command or setting changes.
 
+Your first merged pull request here earns you a stamp in your [open source passport](https://getopenpass.dev). There is nothing to sign up for.
+
 Do not report security problems in Zerra as an issue. See [SECURITY.md](SECURITY.md).
