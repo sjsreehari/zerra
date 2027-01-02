@@ -37,7 +37,7 @@ flowchart LR
 
 ## Runtime protection
 
-Your API sends each call to `POST /v1/evaluate` and gets back allow, verify or block. `graph/` looks at how many different records the caller read recently, and `sequential/` looks for patterns such as counting through IDs. `trust/` turns both into a trust score, and `policy/` can overrule the result. Traffic history and trust scores are kept in memory. Policies, revoked identities and reports are stored.
+Your API sends each call to `POST /v1/evaluate` and gets back allow, verify or block. `graph/` looks at how many different records the caller read within a time window (60 seconds, or the `window_seconds` of the `novel-object-rate` policy), and `sequential/` looks for patterns such as counting through IDs. `trust/` turns both into a trust score, and `policy/` can overrule the result. Traffic history and trust scores are kept in memory. Policies, revoked identities and reports are stored.
 
 ## The hosted demo
 
