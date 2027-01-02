@@ -27,6 +27,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - New local installations keep scan history in `~/.zerra/zerra.db` rather than the installed package. Existing databases and configured paths remain in use.
 - Installing with Docker Compose, the installers, and the CI and release workflows.
 - The license is Apache 2.0 everywhere. The README named a different one.
+- Runtime protection counted the records in a caller's last 10 calls however old they were, and blocked slow, normal use. Only calls inside the `window_seconds` of the `novel-object-rate` policy count now.
 - AWS keys and generated secrets in `.env` files were missed when the value had no quotes.
 - Known credentials on lines longer than 1,000 characters, such as JSON written on one line, were missed.
 - Files saved as UTF-16 or with a byte order mark, which PowerShell and some editors write, were not read correctly.

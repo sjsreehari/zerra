@@ -2,11 +2,24 @@
 
 from datetime import datetime, timezone
 from fnmatch import fnmatchcase
+from math import isfinite
 
 from agent.contracts import CallEvent, Identity, IdentityType, Policy, PolicyStatus
-from agent.graph import GraphScoreResult
+from agent.graph import DEFAULT_WINDOW_SECONDS, GraphScoreResult
 
 from .models import PolicyAction, PolicyEvaluation
+
+
+NOVEL_OBJECT_RATE_ID = "novel-object-rate"
+
+
+def _window_seconds(policy: Policy) -> float:
+    """The policy's time window, or the default when it is missing or not a positive number."""
+    try:
+        window = float(policy.parameters.get("window_seconds", DEFAULT_WINDOW_SECONDS))
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_WINDOW_SECONDS
+    return window if isfinite(window) and window > 0 else DEFAULT_WINDOW_SECONDS
 
 
 def default_policies() -> list[Policy]:
@@ -15,7 +28,7 @@ def default_policies() -> list[Policy]:
         Policy(id="identity-revocation", name="Identity revocation", description="Block revoked identities", rule_type="identity_revoked", parameters={}, version=1, status=active),
         Policy(id="agent-scope-contract", name="Agent scope contract", description="Block out-of-scope agent calls", rule_type="agent_scope_contract", parameters={}, version=1, status=active),
         Policy(id="trust-score-threshold", name="Trust score threshold", description="Escalate low trust", rule_type="trust_score_threshold", parameters={"step_up_below": 70, "block_below": 40}, version=1, status=active),
-        Policy(id="novel-object-rate", name="Novel object rate", description="Escalate broad object access", rule_type="novel_object_rate", parameters={"max_distinct_novel_objects": 5, "window_seconds": 60, "action": "step_up"}, version=1, status=active),
+        Policy(id=NOVEL_OBJECT_RATE_ID, name="Novel object rate", description="Escalate broad object access", rule_type="novel_object_rate", parameters={"max_distinct_novel_objects": 5, "window_seconds": 60, "action": "step_up"}, version=1, status=active),
         Policy(id="cross-tenant-access", name="Cross tenant access", description="Block cross-tenant object access", rule_type="cross_tenant_access", parameters={"action": "block"}, version=1, status=active),
     ]
 
@@ -36,6 +49,11 @@ class PolicyEngine:
 
     def list_policies(self, status: PolicyStatus | None = None) -> list[Policy]:
         return [policy for policy in self._policies if status is None or policy.status is status]
+
+    def graph_window_seconds(self) -> float:
+        """The window for the graph risk score, set by the built-in novel object rate policy."""
+        return next((_window_seconds(policy) for policy in self._policies
+                     if policy.id == NOVEL_OBJECT_RATE_ID and policy.status is PolicyStatus.ACTIVE), DEFAULT_WINDOW_SECONDS)
 
     def evaluate(self, *, event: CallEvent, identity: Identity, trust_score: float,
                  graph_result: GraphScoreResult | None) -> list[PolicyEvaluation]:
@@ -60,9 +78,10 @@ class PolicyEngine:
             matched, action = trust_score < step, PolicyAction.BLOCK if trust_score < block else PolicyAction.STEP_UP
             reason, evidence = f"trust score {trust_score:.2f} below threshold", {"trust_score": trust_score}
         elif policy.rule_type == "novel_object_rate" and graph_result is not None:
-            fanout = next((factor.get("fan_out") for factor in graph_result.factors if "fan_out" in factor), 0)
+            window = _window_seconds(policy)
+            fanout = graph_result.fan_out(window)
             maximum = int(policy.parameters.get("max_distinct_novel_objects", 5))
-            matched, action, reason, evidence = fanout > maximum, PolicyAction(policy.parameters.get("action", "step_up")), f"{fanout} novel objects exceeds {maximum}", {"fan_out": fanout}
+            matched, action, reason, evidence = fanout > maximum, PolicyAction(policy.parameters.get("action", "step_up")), f"{fanout} novel objects in {window:g} seconds exceeds {maximum}", {"fan_out": fanout, "window_seconds": window}
         elif policy.rule_type == "cross_tenant_access":
             matched = bool(event.tenant_id and identity.tenant_id and event.tenant_id != identity.tenant_id)
             action, reason, evidence = PolicyAction(policy.parameters.get("action", "block")), "cross-tenant target access", {"target_tenant": event.tenant_id, "home_tenant": identity.tenant_id}

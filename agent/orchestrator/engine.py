@@ -27,7 +27,7 @@ class ZerraEngine:
             return self._immediate(event, "unknown identity", "identity-resolution", hard_block=True)
         enriched = event.model_copy(update={"identity_type": identity.type, "home_tenant_id": identity.tenant_id,
                                              "scope_contract": identity.scope_contract})
-        graph = self.graph_store.score(enriched)
+        graph = self.graph_store.score(enriched, self.policy_engine.graph_window_seconds())
         sequence = score_sequence(self._sequence_event(enriched))
         trust = self.trust_store.process(TrustScoreInputs(identity.id, enriched.id, identity.auth_strength,
                                                           graph.graph_risk_score, sequence.sequence_risk_score,
